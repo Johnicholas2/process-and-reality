@@ -1,0 +1,715 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>DAG Puzzle</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #0f0f1e;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      font-family: 'Courier New', monospace;
+      color: #c8c8e0;
+      overflow: hidden;
+    }
+    #wrap { position: relative; }
+    canvas { display: block; }
+
+    /* Interstitial overlay */
+    #inter {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: #0f0f1e;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 1.8rem;
+      padding: 3rem 2rem;
+      text-align: center;
+      z-index: 10;
+    }
+    #inter.show { display: flex; }
+    #inter-title {
+      font-size: 1.6rem;
+      letter-spacing: 0.1em;
+      color: #9999dd;
+      text-transform: uppercase;
+    }
+    #inter-text {
+      font-size: 1rem;
+      max-width: 540px;
+      line-height: 1.9;
+      color: #aaaacc;
+    }
+    #inter-btn {
+      padding: 0.7rem 2.2rem;
+      background: transparent;
+      border: 1px solid #6666aa;
+      color: #c0c0e8;
+      font-family: inherit;
+      font-size: 0.95rem;
+      letter-spacing: 0.08em;
+      cursor: pointer;
+      border-radius: 3px;
+      transition: background 0.2s, border-color 0.2s;
+    }
+    #inter-btn:hover { background: #22225a; border-color: #9999cc; }
+
+    /* HUD (cleared during play) */
+    #hud  { position: absolute; top: 10px; left: 14px;
+            font-size: 0.78rem; color: #666688;
+            pointer-events: none; letter-spacing: 0.06em; }
+    #hint { position: absolute; bottom: 10px; left: 50%;
+            transform: translateX(-50%);
+            font-size: 0.72rem; color: #505068;
+            pointer-events: none; white-space: nowrap; }
+  </style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="canvas"></canvas>
+  <div id="hud"></div>
+  <div id="hint"></div>
+</div>
+
+<div id="inter">
+  <div id="inter-title"></div>
+  <div id="inter-text"></div>
+  <button id="inter-btn">Continue</button>
+</div>
+
+<script>
+// ─────────────────────────────────────────────
+//  LEVEL DATA
+//  Edge {from:A, to:B} → arrow A→B
+//  Semantic: "B must be ON before A can be ON"
+//
+//  lissajous: { ax, ay, speed, amp }
+//    ax/ay = frequency ratio of x vs y oscillation
+//    speed = base angular frequency (rad/s)
+//    amp   = nominal orbit half-amplitude (px)
+// ─────────────────────────────────────────────
+const LEVELS = [
+  {
+    title: "LEVEL 1",
+    lissajous: { ax:1, ay:1, speed:0.25, amp:20 },   // simple tilted ellipses
+    nodes: [
+      { id:0, x:380, y:340, shape:'circle', label:'A' },
+      { id:1, x:220, y:170, shape:'square',  label:'B' },
+      { id:2, x:540, y:170, shape:'square',  label:'C' },
+    ],
+    edges: [ {from:1,to:0}, {from:2,to:0} ],
+  },
+  {
+    title: "LEVEL 2",
+    lissajous: { ax:1, ay:2, speed:0.25, amp:24 },   // figure-8 family
+    nodes: [
+      { id:0, x:120, y:270, shape:'circle', label:'1' },
+      { id:1, x:280, y:270, shape:'square',  label:'2' },
+      { id:2, x:440, y:270, shape:'circle', label:'3' },
+      { id:3, x:600, y:270, shape:'square',  label:'4' },
+    ],
+    edges: [ {from:1,to:0}, {from:2,to:1}, {from:3,to:2} ],
+  },
+  {
+    title: "LEVEL 3",
+    lissajous: { ax:2, ay:3, speed:0.20, amp:28 },   // 3-lobe Lissajous
+    nodes: [
+      { id:0, x:380, y:420, shape:'circle', label:'⬇' },
+      { id:1, x:200, y:270, shape:'square',  label:'L' },
+      { id:2, x:560, y:270, shape:'square',  label:'R' },
+      { id:3, x:380, y:120, shape:'circle', label:'⬆' },
+    ],
+    edges: [
+      {from:1,to:0}, {from:2,to:0},
+      {from:3,to:1}, {from:3,to:2},
+    ],
+  },
+  {
+    title: "LEVEL 4",
+    lissajous: { ax:3, ay:4, speed:0.20, amp:30 },   // 4-lobe pattern
+    nodes: [
+      { id:0, x:140, y:410, shape:'circle', label:'a' },
+      { id:1, x:380, y:410, shape:'square',  label:'b' },
+      { id:2, x:620, y:410, shape:'circle', label:'c' },
+      { id:3, x:200, y:250, shape:'square',  label:'d' },
+      { id:4, x:380, y:210, shape:'circle', label:'e' },
+      { id:5, x:560, y:250, shape:'square',  label:'f' },
+      { id:6, x:380, y: 80, shape:'circle', label:'g' },
+    ],
+    edges: [
+      {from:3,to:0}, {from:3,to:1},
+      {from:4,to:1},
+      {from:5,to:1}, {from:5,to:2},
+      {from:6,to:3}, {from:6,to:4},
+    ],
+  },
+  {
+    title: "LEVEL 5",
+    lissajous: { ax:3, ay:5, speed:0.18, amp:32 },   // dense 5-lobe
+    nodes: [
+      { id:0, x:140, y:430, shape:'square',  label:'α' },
+      { id:1, x:380, y:430, shape:'circle', label:'β' },
+      { id:2, x:620, y:430, shape:'square',  label:'γ' },
+      { id:3, x:260, y:300, shape:'circle', label:'δ' },
+      { id:4, x:500, y:300, shape:'circle', label:'ε' },
+      { id:5, x:380, y:160, shape:'square',  label:'ζ' },
+    ],
+    edges: [
+      {from:3,to:0}, {from:3,to:1},
+      {from:4,to:1}, {from:4,to:2},
+      {from:5,to:3}, {from:5,to:4},
+    ],
+  },
+];
+
+const SCREENS = [
+  {
+    title: "DAG PUZZLE",
+    text: "Every node starts dark. Click a node to activate it — but if a node has an outgoing arrow, all its arrow targets must be activated first.\n\nFind the right order. Light them all up.",
+    btn: "Play",
+  },
+  {
+    title: "LEVEL 1 CLEAR",
+    text: "Simple enough — a single shared prerequisite. Now try a chain.",
+    btn: "Next Level",
+  },
+  {
+    title: "LEVEL 2 CLEAR",
+    text: "A straight line of dependencies. What about branches that converge?",
+    btn: "Next Level",
+  },
+  {
+    title: "LEVEL 3 CLEAR",
+    text: "The diamond shape: two paths, one destination. A web comes next.",
+    btn: "Next Level",
+  },
+  {
+    title: "LEVEL 4 CLEAR",
+    text: "The web unravels when you find the roots. One more.",
+    btn: "Next Level",
+  },
+  {
+    title: "COMPLETE",
+    text: "You've mastered dependency ordering.\n\nIn build systems, in logic, in cause and effect — some things must come before others. Well played.",
+    btn: "Play Again",
+  },
+];
+
+// ─────────────────────────────────────────────
+//  CANVAS & PALETTE
+// ─────────────────────────────────────────────
+const W = 760, H = 500;
+const R = 28;   // node radius / half-side
+
+const C = {
+  bg:             '#0f0f1e',
+  grid:           '#14142a',
+  // off = same as background → invisible
+  nodeOff:        '#0f0f1e',
+  borderOff:      '#0f0f1e',
+  labelOff:       '#0f0f1e',
+  // hover / grip = dim reveal on the active node
+  nodeHover:      '#1d1d32',
+  borderHover:    '#2a2a48',
+  labelHover:     '#38385e',
+  nodeGrip:       '#252545',
+  borderGrip:     '#3a3a70',
+  labelGrip:      '#4a4a88',
+  // neighbor = nodes one edge away from the active node
+  nodeNeighbor:   '#161625',
+  borderNeighbor: '#1e1e34',
+  labelNeighbor:  '#222240',
+  // on = activated
+  nodeOn:         '#c0c0dc',
+  borderOn:       '#d8d8f8',
+  labelOn:        '#0f0f1e',
+  glowOn:         '#8888cc',
+  // error flash
+  nodeErr:        '#663030',
+  borderErr:      '#cc4444',
+  // arrows: invisible unless edge touches an active node
+  arrowOff:       '#0f0f1e',
+  arrowHover:     '#2e2e52',
+  arrowOn:        '#aaaaee',   // both endpoints on AND touched
+};
+
+// ─────────────────────────────────────────────
+//  PHYSICS CONSTANTS
+// ─────────────────────────────────────────────
+// When gripped:
+//   F_mouse = K_MOUSE * (mousePos - pos)          (linear spring toward mouse)
+//   F_home  = K_HOME  * dist * (homeCenter - pos) (quadratic spring toward home)
+// When free:
+//   F_orbit = K_RETURN * (lissajousPos - pos)     (linear spring toward orbit)
+// Viscous drag: v *= exp(-DRAG * dt)
+const K_MOUSE  = 50;    // px s⁻² px⁻¹
+const K_HOME   = 1.25;  // px s⁻² px⁻²  (force ∝ distance²)
+const K_RETURN = 8;     // px s⁻² px⁻¹
+const DRAG     = 6;     // s⁻¹
+
+// ─────────────────────────────────────────────
+//  STATE
+// ─────────────────────────────────────────────
+let canvas, ctx, hud, hintEl;
+let phase = 'inter';
+let screenIdx = 0;
+let levelIdx  = 0;
+let nodes = [], edges = [];
+let hoveredId = null, grippedId = null;
+let mouse = { x:0, y:0 };
+let errFlash = {};        // id → rAF timestamp of last invalid attempt
+let winTime   = 0;
+let winPending = false;
+let levelStartTime = 0;   // performance.now() (ms) when level loaded
+let lastFrameTime  = null;
+
+// ─────────────────────────────────────────────
+//  SOUNDS
+// ─────────────────────────────────────────────
+const snd = {
+  progress:      new Audio('progress.wav'),
+  lost_progress: new Audio('lost_progress.wav'),
+  level:         new Audio('level.wav'),
+};
+// Allow rapid replaying by rewinding before each play
+function play(audio) {
+  audio.currentTime = 0;
+  audio.play().catch(() => {});   // silently ignore if browser blocks autoplay
+}
+
+// ─────────────────────────────────────────────
+//  BOOTSTRAP
+// ─────────────────────────────────────────────
+window.addEventListener('load', () => {
+  canvas = document.getElementById('canvas');
+  ctx    = canvas.getContext('2d');
+  canvas.width  = W;
+  canvas.height = H;
+  hud    = document.getElementById('hud');
+  hintEl = document.getElementById('hint');
+
+  canvas.addEventListener('mousemove',  onMove);
+  canvas.addEventListener('mousedown',  onDown);
+  canvas.addEventListener('mouseup',    onUp);
+  canvas.addEventListener('mouseleave', onLeave);
+  document.getElementById('inter-btn').addEventListener('click', onContinue);
+
+  showScreen(0);
+  requestAnimationFrame(loop);
+});
+
+// ─────────────────────────────────────────────
+//  SCREEN / LEVEL MANAGEMENT
+// ─────────────────────────────────────────────
+function showScreen(idx) {
+  screenIdx = idx;
+  phase = 'inter';
+  const s = SCREENS[idx];
+  document.getElementById('inter-title').textContent = s.title;
+  document.getElementById('inter-text').textContent  = s.text;
+  document.getElementById('inter-btn').textContent   = s.btn;
+  document.getElementById('inter').classList.add('show');
+}
+
+function onContinue() {
+  document.getElementById('inter').classList.remove('show');
+  if (screenIdx === 0) {
+    loadLevel(0);
+  } else if (levelIdx < LEVELS.length) {
+    loadLevel(levelIdx);
+  } else {
+    levelIdx = 0;
+    loadLevel(0);
+  }
+  phase = 'level';
+}
+
+function loadLevel(idx) {
+  levelIdx       = idx;
+  levelStartTime = performance.now();
+  lastFrameTime  = null;
+
+  const data = LEVELS[idx];
+  const { amp } = data.lissajous;
+
+  nodes = data.nodes.map((n, i) => {
+    // Deterministic-but-varied phases so nodes don't all sync up
+    const seed  = i + idx * 7;
+    const phaseX = (seed * 2.1 + 0.3) % (Math.PI * 2);
+    const phaseY = (seed * 3.7 + 1.1) % (Math.PI * 2);
+    // Slight per-node variation in amplitude
+    const ampX  = amp      + ((seed * 3) % 7) - 3;
+    const ampY  = Math.round(amp * 0.72) + ((seed * 5) % 5) - 2;
+    return {
+      id: n.id, shape: n.shape, label: n.label,
+      cx: n.x, cy: n.y,   // fixed home center (never changes)
+      x:  n.x, y:  n.y,   // current display position (physics-driven)
+      vx: 0,   vy: 0,
+      phaseX, phaseY, ampX, ampY,
+      state: 'off',
+    };
+  });
+
+  edges      = data.edges.slice();
+  hoveredId  = null;
+  grippedId  = null;
+  errFlash   = {};
+  winPending = false;
+  winTime    = 0;
+  hud.textContent   = '';
+  hintEl.textContent = '';
+}
+
+// ─────────────────────────────────────────────
+//  GAME LOGIC
+// ─────────────────────────────────────────────
+// Edge {from:A, to:B}: "B must be ON before A can be ON"
+// canTurnOn(A) → all B where edge.from===A must have state 'on'
+function canTurnOn(id) {
+  return edges
+    .filter(e => e.from === id)
+    .every(e => nodeState(e.to) === 'on');
+}
+function nodeState(id) {
+  const n = nodes.find(n => n.id === id);
+  return n ? n.state : 'off';
+}
+function allOn() { return nodes.every(n => n.state === 'on'); }
+
+// ─────────────────────────────────────────────
+//  LISSAJOUS ORBIT
+// ─────────────────────────────────────────────
+function getLissajousPos(node, now) {
+  const t = (now - levelStartTime) / 1000;   // seconds since level start
+  const { ax, ay, speed } = LEVELS[levelIdx].lissajous;
+  return {
+    bx: node.cx + node.ampX * Math.sin(ax * speed * t + node.phaseX),
+    by: node.cy + node.ampY * Math.sin(ay * speed * t + node.phaseY),
+  };
+}
+
+// ─────────────────────────────────────────────
+//  PHYSICS
+// ─────────────────────────────────────────────
+function updatePhysics(dt, now) {
+  const decay = Math.exp(-DRAG * dt);   // velocity multiplier per frame
+
+  for (const node of nodes) {
+    const { bx, by } = getLissajousPos(node, now);
+    let fx, fy;
+
+    if (grippedId === node.id) {
+      // Linear spring toward mouse
+      const dxm = mouse.x - node.x;
+      const dym = mouse.y - node.y;
+      // Quadratic spring toward home center (force ∝ distance²)
+      const dxh = node.cx - node.x;
+      const dyh = node.cy - node.y;
+      const dh  = Math.sqrt(dxh * dxh + dyh * dyh);
+      fx = K_MOUSE * dxm + K_HOME * dh * dxh;
+      fy = K_MOUSE * dym + K_HOME * dh * dyh;
+    } else {
+      // Linear spring toward current Lissajous position
+      fx = K_RETURN * (bx - node.x);
+      fy = K_RETURN * (by - node.y);
+    }
+
+    node.vx  = (node.vx + fx * dt) * decay;
+    node.vy  = (node.vy + fy * dt) * decay;
+    node.x  += node.vx * dt;
+    node.y  += node.vy * dt;
+  }
+}
+
+// ─────────────────────────────────────────────
+//  INPUT
+// ─────────────────────────────────────────────
+function hitTest(x, y) {
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const n = nodes[i];
+    if (n.shape === 'circle') {
+      const dx = x - n.x, dy = y - n.y;
+      if (dx * dx + dy * dy <= R * R) return n.id;
+    } else {
+      if (x >= n.x - R && x <= n.x + R && y >= n.y - R && y <= n.y + R) return n.id;
+    }
+  }
+  return null;
+}
+
+function onMove(e) {
+  const r = canvas.getBoundingClientRect();
+  mouse.x = e.clientX - r.left;
+  mouse.y = e.clientY - r.top;
+  if (phase === 'level') {
+    hoveredId = hitTest(mouse.x, mouse.y);
+    canvas.style.cursor = hoveredId !== null ? 'pointer' : 'default';
+  }
+}
+
+function onDown(e) {
+  if (phase !== 'level') return;
+  const id = hitTest(mouse.x, mouse.y);
+  if (id !== null) grippedId = id;
+}
+
+function onUp(e) {
+  if (phase !== 'level' || winPending) return;
+  if (grippedId !== null) {
+    const node = nodes.find(n => n.id === grippedId);
+    if (node) {
+      // Activate if the mouse is within ~2× radius of the (possibly moved) node
+      const dx = mouse.x - node.x, dy = mouse.y - node.y;
+      const thresh = R * 2.2;
+      if (dx * dx + dy * dy <= thresh * thresh) {
+        if (node.state === 'off') {
+          if (canTurnOn(grippedId)) {
+            node.state = 'on';
+            if (allOn()) {
+              winPending = true;
+              winTime = performance.now();
+              play(snd.level);
+            } else {
+              play(snd.progress);
+            }
+          } else {
+            errFlash[grippedId] = performance.now();
+            play(snd.lost_progress);
+            // Wrong order — reset all activated nodes back to off
+            for (const n of nodes) n.state = 'off';
+          }
+        }
+      }
+    }
+  }
+  grippedId = null;
+}
+
+function onLeave() { hoveredId = null; grippedId = null; }
+
+// ─────────────────────────────────────────────
+//  NEIGHBOURHOOD HELPERS
+// ─────────────────────────────────────────────
+// An "active" node is one that is currently hovered or gripped.
+// Its neighbourhood (nodes one edge away) gets a dim reveal.
+// An edge is "touched" when either endpoint is active.
+
+function isNeighborOfActive(id) {
+  if (id === hoveredId || id === grippedId) return false; // it is the active node
+  const h = hoveredId, g = grippedId;
+  return edges.some(e =>
+    (h !== null && ((e.from === id && e.to === h) || (e.to === id && e.from === h))) ||
+    (g !== null && ((e.from === id && e.to === g) || (e.to === id && e.from === g)))
+  );
+}
+
+function isTouchedByActive(e) {
+  const h = hoveredId, g = grippedId;
+  return (h !== null && (e.from === h || e.to === h)) ||
+         (g !== null && (e.from === g || e.to === g));
+}
+
+// ─────────────────────────────────────────────
+//  DRAWING HELPERS
+// ─────────────────────────────────────────────
+function borderPoint(node, angle) {
+  if (node.shape === 'circle') {
+    return { x: node.x + Math.cos(angle) * R,
+             y: node.y + Math.sin(angle) * R };
+  }
+  // Square: clip ray to box boundary
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  const t = (Math.abs(cos) > Math.abs(sin))
+    ? R / Math.abs(cos)
+    : R / Math.abs(sin);
+  return { x: node.x + cos * t, y: node.y + sin * t };
+}
+
+function drawArrow(x1, y1, x2, y2, color, alpha) {
+  const headLen = 11, headAng = Math.PI / 5.5;
+  const ang = Math.atan2(y2 - y1, x2 - x1);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = color;
+  ctx.fillStyle   = color;
+  ctx.lineWidth   = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x2, y2);
+  ctx.lineTo(x2 - headLen * Math.cos(ang - headAng),
+             y2 - headLen * Math.sin(ang - headAng));
+  ctx.lineTo(x2 - headLen * Math.cos(ang + headAng),
+             y2 - headLen * Math.sin(ang + headAng));
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function lerpColor(hex1, hex2, t) {
+  const p = s => parseInt(s, 16);
+  const r1=p(hex1.slice(1,3)), g1=p(hex1.slice(3,5)), b1=p(hex1.slice(5,7));
+  const r2=p(hex2.slice(1,3)), g2=p(hex2.slice(3,5)), b2=p(hex2.slice(5,7));
+  const r=Math.round(r1+(r2-r1)*t), g=Math.round(g1+(g2-g1)*t), b=Math.round(b1+(b2-b1)*t);
+  return `#${r.toString(16).padStart(2,'0')}${g.toString(16).padStart(2,'0')}${b.toString(16).padStart(2,'0')}`;
+}
+
+// ─────────────────────────────────────────────
+//  DRAW EDGES
+//  Edges are invisible unless they touch an active (hovered/gripped) node.
+// ─────────────────────────────────────────────
+function drawEdges() {
+  for (const e of edges) {
+    const fn = nodes.find(n => n.id === e.from);
+    const tn = nodes.find(n => n.id === e.to);
+    const ang = Math.atan2(tn.y - fn.y, tn.x - fn.x);
+    const p1  = borderPoint(fn, ang);
+    const p2  = borderPoint(tn, ang + Math.PI);
+
+    const touched = isTouchedByActive(e);
+    let color, alpha;
+    if (!touched) {
+      color = C.arrowOff;  alpha = 1.0;
+    } else if (fn.state === 'on' && tn.state === 'on') {
+      color = C.arrowOn;   alpha = 0.95;
+    } else {
+      color = C.arrowHover; alpha = 0.9;
+    }
+    drawArrow(p1.x, p1.y, p2.x, p2.y, color, alpha);
+  }
+}
+
+// ─────────────────────────────────────────────
+//  DRAW NODES
+// ─────────────────────────────────────────────
+function drawNode(node, now) {
+  const { x, y, shape, label, id, state } = node;
+  const isGripped  = (id === grippedId);
+  const isHovered  = (id === hoveredId) && !isGripped;
+  const isNeighbor = isNeighborOfActive(id);
+  const errAge     = now - (errFlash[id] || -99999);
+  const isErr      = (errAge < 350) && state === 'off';
+
+  let fill, border, labelColor, shadow = null, shadowBlur = 0;
+
+  if (isErr) {
+    const t = 1 - errAge / 350;
+    fill       = lerpColor(C.nodeOff, C.nodeErr,   t * 0.8);
+    border     = lerpColor(C.borderOff, C.borderErr, t);
+    labelColor = C.labelOff;
+  } else if (state === 'on') {
+    fill       = C.nodeOn;
+    border     = C.borderOn;
+    labelColor = C.labelOn;
+    shadow     = C.glowOn;
+    shadowBlur = 18;
+  } else if (isGripped) {
+    fill       = C.nodeGrip;
+    border     = C.borderGrip;
+    labelColor = C.labelGrip;
+  } else if (isHovered) {
+    fill       = C.nodeHover;
+    border     = C.borderHover;
+    labelColor = C.labelHover;
+  } else if (isNeighbor) {
+    fill       = C.nodeNeighbor;
+    border     = C.borderNeighbor;
+    labelColor = C.labelNeighbor;
+  } else {
+    fill       = C.nodeOff;
+    border     = C.borderOff;
+    labelColor = C.labelOff;
+  }
+
+  ctx.save();
+  if (shadow) { ctx.shadowColor = shadow; ctx.shadowBlur = shadowBlur; }
+  ctx.fillStyle   = fill;
+  ctx.strokeStyle = border;
+  ctx.lineWidth   = 2;
+
+  if (shape === 'circle') {
+    ctx.beginPath();
+    ctx.arc(x, y, R, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    ctx.beginPath();
+    ctx.rect(x - R, y - R, R * 2, R * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  ctx.shadowBlur   = 0;
+  ctx.fillStyle    = labelColor;
+  ctx.font         = `bold ${Math.round(R * 0.7)}px Courier New`;
+  ctx.textAlign    = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, x, y);
+  ctx.restore();
+}
+
+// ─────────────────────────────────────────────
+//  WIN SEQUENCE
+// ─────────────────────────────────────────────
+function handleWin(now) {
+  if (now - winTime > 900) {
+    winPending = false;
+    levelIdx++;
+    showScreen(levelIdx < SCREENS.length ? levelIdx : SCREENS.length - 1);
+  }
+}
+
+// ─────────────────────────────────────────────
+//  MAIN DRAW
+// ─────────────────────────────────────────────
+function draw(now) {
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = C.bg;
+  ctx.fillRect(0, 0, W, H);
+
+  // Faint dot grid
+  ctx.fillStyle = C.grid;
+  const step = 38;
+  for (let gx = step; gx < W; gx += step)
+    for (let gy = step; gy < H; gy += step)
+      ctx.fillRect(gx, gy, 1, 1);
+
+  if (phase !== 'level') return;
+
+  drawEdges();
+  for (const node of nodes) drawNode(node, now);
+
+  // Win flash
+  if (winPending) {
+    const alpha = Math.min(0.25, (now - winTime) / 900 * 0.25);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = '#8888ff';
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+}
+
+// ─────────────────────────────────────────────
+//  GAME LOOP
+// ─────────────────────────────────────────────
+function loop(now) {
+  if (lastFrameTime === null) lastFrameTime = now;
+  const dt = Math.min((now - lastFrameTime) / 1000, 0.05);  // seconds, capped at 50 ms
+  lastFrameTime = now;
+
+  if (phase === 'level') updatePhysics(dt, now);
+  if (winPending)        handleWin(now);
+  draw(now);
+  requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
